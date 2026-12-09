@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         RawINU 广告清理与规则记忆
 // @namespace    local.rawinu.ad-cleaner
-// @version      1.4.3
+// @version      1.4.4
 // @homepageURL  https://github.com/garyseesee/userscripts
 // @supportURL   https://github.com/garyseesee/userscripts/issues
 // @updateURL    https://raw.githubusercontent.com/garyseesee/userscripts/main/rawinu-ad-cleaner.user.js
 // @downloadURL  https://raw.githubusercontent.com/garyseesee/userscripts/main/rawinu-ad-cleaner.user.js
-// @description  支持 RawINU、NihonKuni 与 YTS（yts-official.biz / yts-official.im）：清理广告框、限制弹窗和当前页自动外跳，点选记忆、撤销和暂停。
+// @description  支持 RawINU、NihonKuni 与 YTS（yts-official.biz / yts-official.im / yts-official.to）：清理广告框、限制弹窗和当前页自动外跳，点选记忆、撤销和暂停。
 // @match        *://rawinu.com/*
 // @match        *://*.rawinu.com/*
 // @match        *://nihonkuni.com/*
@@ -15,6 +15,8 @@
 // @match        *://*.yts-official.biz/*
 // @match        *://yts-official.im/*
 // @match        *://*.yts-official.im/*
+// @match        *://yts-official.to/*
+// @match        *://*.yts-official.to/*
 // @run-at       document-start
 // @sandbox      JavaScript
 // @noframes
@@ -32,11 +34,11 @@
   // 这是页面清理脚本，不是浏览器网络过滤器。删除 script 不能撤销已经执行的代码。
   // 不在运行时加载远程代码或上传浏览记录；新版由 Tampermonkey 按更新设置下载。
   // 只保存当前主机的用户设置和点选规则。
-  const VERSION = '1.4.3';
+  const VERSION = '1.4.4';
   const UPDATE_URL = 'https://raw.githubusercontent.com/garyseesee/userscripts/main/rawinu-ad-cleaner.user.js';
-  const SITE_DOMAIN = ['rawinu.com', 'nihonkuni.com', 'yts-official.biz', 'yts-official.im'].find(h => location.hostname === h || location.hostname.endsWith(`.${h}`));
+  const SITE_DOMAIN = ['rawinu.com', 'nihonkuni.com', 'yts-official.biz', 'yts-official.im', 'yts-official.to'].find(h => location.hostname === h || location.hostname.endsWith(`.${h}`));
   if (!SITE_DOMAIN) return;
-  const IS_YTS = ['yts-official.biz', 'yts-official.im'].includes(SITE_DOMAIN);
+  const IS_YTS = ['yts-official.biz', 'yts-official.im', 'yts-official.to'].includes(SITE_DOMAIN);
   const SITE_NAME = IS_YTS ? 'YTS' : { 'rawinu.com': 'RawINU', 'nihonkuni.com': 'NihonKuni' }[SITE_DOMAIN];
   const KEY = `rawinu-cleaner:v1:${location.hostname}`;
   const MARK = 'data-rawinu-cleaner-hidden';
@@ -75,6 +77,8 @@
     'magsrv.com',
     // 2026-10-11 YTS 实际页面引用的点击广告、悬浮广告脚本及广告框图片来源。
     'sovransbraws.com', 'desaltssakers.com', 'quantedmesquin.qpon',
+    // 2026-12-09 YTS 实页：透明点击层的目的地与两路广告加载来源。
+    ...(IS_YTS ? ['wingsmob.com', 'grop.net', 'sowve.com'] : []),
     'doubleclick.net', 'googlesyndication.com', 'adsterra.com',
     'popads.net', 'popcash.net', 'exoclick.com',
   ];
@@ -86,6 +90,12 @@
   ] : [];
   const BUILTIN = [
     ...AD_FAMILIES,
+    // 实页广告加载器使用固定投放标记 + 随机尾号；不按验证提示文案判断。
+    ...(IS_YTS ? [
+      'iframe[id^="container-f052b65a38832de1225decf407c8db78"]:is(:not([src]),[src="about:blank"]):not([srcdoc])',
+      // --rdata 是当前全屏透明点击层的结构标记，域名和路径均限定。
+      'div[style*="--rdata:"]:has(> a[target="_blank"][href^="https://sowve.com/4/"])',
+    ] : []),
     // 当前三路广告脚本共用的悬浮层根节点；包含通知、宝箱、礼物及插屏。
     '[data-shb="1"]',
     '.ad-sandbox-container', 'ins.adsbygoogle', '[data-ad-slot]',
@@ -171,7 +181,7 @@
   }
   function knownReasonFor(el) {
     if (el.matches(BUILTIN.join(','))) return '广告容器';
-    if (el.localName === 'iframe' && isWidgetFrame(el)) return '聊天广告框';
+    if (el.localName === 'iframe' && isWidgetFrame(el)) return '广告浮层框';
     if (['iframe', 'img', 'a'].includes(el.localName) && resourceOf(el) && isAdURL(resourceOf(el))) return '已知广告来源';
     return null;
   }
@@ -250,7 +260,7 @@
     if (value === null) el.removeAttribute(name); else el.setAttribute(name, value);
   }
   function isFloatingBlankFrame(f) {
-    if (SITE_DOMAIN !== 'rawinu.com' || !f?.isConnected || f.localName !== 'iframe') return false;
+    if ((SITE_DOMAIN !== 'rawinu.com' && !IS_YTS) || !f?.isConnected || f.localName !== 'iframe') return false;
     const src = f.getAttribute('src');
     return (!src || src === 'about:blank') && getComputedStyle(f).position === 'fixed';
   }
@@ -264,7 +274,7 @@
       hideKnown(f, false); queue(f);
     });
     // 观察 Document：广告使用 document.write/close 后才插入内容，观察旧 body 会漏掉。
-    observer.observe(doc, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'href'] });
+    observer.observe(doc, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'href', 'src', 'target'] });
     widgetFrameObservers.set(f, { doc, observer });
   }
   function isWidgetFrame(f) {
@@ -274,6 +284,14 @@
       const doc = f.contentDocument;
       if (!doc) return false;
       watchWidgetFrame(f, doc);
+      if (IS_YTS) {
+        // 只识别已见的广告模板链接 + 素材来源组合；正常验证码、播放器不匹配。
+        return !!doc.querySelector('a.pl_link[target="_blank"]') &&
+          [...doc.querySelectorAll('img[src],script[src]')].some(n => {
+            const u = urlOf(n.getAttribute('src'));
+            return u?.hostname === 'cdn.cloudpiko.com' && u.pathname.startsWith('/sb/notifications/');
+          });
+      }
       if (doc.querySelector('.ts-inpage-push-dating a.ts-inpage-push__link')) return true;
       // 实测广告框先加载此样式，再插入聊天卡片；尽早识别，不按尺寸或广告文案猜测。
       return [...doc.querySelectorAll('link[rel="stylesheet"][href]')].some(el => {
@@ -608,7 +626,7 @@
         let callback = records.get(type);
         if (!callback) {
           const source = registrationAdSource(), adHost = source?.hostname;
-          const ytsAd = IS_YTS && ['sovransbraws.com', 'desaltssakers.com'].some(h =>
+          const ytsAd = IS_YTS && ['sovransbraws.com', 'desaltssakers.com', 'wingsmob.com', 'grop.net'].some(h =>
             adHost === h || adHost?.endsWith(`.${h}`));
           const interstitial = SITE_DOMAIN === 'rawinu.com' && type === 'click' && source?.hostname === 'cdn.fozekikikiminu.com' &&
             source.pathname === '/sdk/v1/dd.interstitial.ts.js';
